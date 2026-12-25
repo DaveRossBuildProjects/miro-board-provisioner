@@ -1,4 +1,6 @@
 """The HTTP wrapper: auth, retries, errors and dry-run."""
+import email.utils
+
 import pytest
 
 import provision_boards as pb
@@ -41,6 +43,30 @@ def test_server_errors_back_off_then_give_up(api, sleeps):
         pb.Miro("t").call("GET", URL)
     assert len(api.calls) == 5
     assert sleeps[:4] == [1, 2, 4, 8]
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected"),
+    [
+        (None, 4),  # no header: exponential backoff, 2 ** attempt
+        ("7", 7),
+        ("nonsense", 4),
+        (email.utils.formatdate(1_000_030, usegmt=True), 30),
+        (email.utils.formatdate(999_000, usegmt=True), 0),  # already past
+    ],
+)
+def test_retry_wait_accepts_seconds_dates_and_junk(monkeypatch, retry_after, expected):
+    monkeypatch.setattr(pb.time, "time", lambda: 1_000_000)
+    assert pb.retry_wait(retry_after, attempt=2) == expected
+
+
+def test_post_is_not_repeated_after_a_server_error(api, sleeps):
+    api.post(URL, status=502)
+
+    with pytest.raises(RuntimeError, match="HTTP 502 POST .*may have gone through"):
+        pb.Miro("t").call("POST", URL)
+    assert len(api.calls) == 1
+    assert sleeps == []
 
 
 def test_client_error_is_raised_immediately_with_the_response_body(api, sleeps):

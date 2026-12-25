@@ -56,7 +56,7 @@ python provision_boards.py --template <url> --csv attendees.csv --also-share you
 python provision_boards.py --template <url> --csv attendees.csv --also-share you@example.com
 ```
 
-Stop any time with Ctrl+C. `provision_log.csv` records each person as `ok` or `error` with the board and space IDs. Re-running skips `ok` rows; fix and re-run errors. If a person partly succeeded before failing (for example the board exists but sharing failed), clean that attendee's space and board in Miro before retrying so you do not create duplicates.
+Stop any time with Ctrl+C. `provision_log.csv` records each person as `ok` or `error` with the board and space IDs. Re-running skips `ok` rows; fix and re-run errors. If a person partly succeeded before failing (for example the board exists but sharing failed), clean that attendee's space and board in Miro before retrying so you do not create duplicates. The same applies after a Miro server error (HTTP 5xx) on a create or copy: the script does not retry it, because the space or board may exist even though no ID was logged.
 
 ## 5. Verify
 

@@ -61,7 +61,7 @@ def spaces_created(api):
 
 
 def read_log():
-    with open(pb.LOG_FILE, newline="") as f:
+    with open(pb.LOG_FILE, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
@@ -157,6 +157,29 @@ def test_limit_processes_only_the_first_n_people(run, miro):
     people = [("Ada", "ada@example.com"), ("Grace", "grace@example.com"), ("Linus", "linus@example.com")]
     assert run("--limit", "2", people=people) == 0
     assert spaces_created(miro) == ["Ada", "Grace"]
+
+
+@pytest.mark.parametrize("limit", ["0", "-1"])
+def test_limit_below_one_is_rejected(run, api, limit):
+    assert run("--limit", limit) == 2
+    assert len(api.calls) == 0
+
+
+def test_interrupting_a_person_logs_what_was_already_created(run, miro, monkeypatch):
+    real_call = pb.Miro.call
+
+    def interrupt_rename(self, method, url, **kw):
+        if method == "PATCH":
+            raise KeyboardInterrupt
+        return real_call(self, method, url, **kw)
+
+    monkeypatch.setattr(pb.Miro, "call", interrupt_rename)
+    with pytest.raises(KeyboardInterrupt):
+        run()
+
+    (row,) = read_log()
+    assert (row["space_id"], row["board_id"], row["status"]) == ("space1", "new=", "error")
+    assert row["error"] == "interrupted"
 
 
 def test_pause_prompts_between_people_but_not_after_the_last(run, miro, monkeypatch):

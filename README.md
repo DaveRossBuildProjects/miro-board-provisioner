@@ -47,10 +47,10 @@ Full setup (creating the Miro app, scopes, org/team IDs, admin approval) is in [
 | `--also-share` | Extra editor, repeatable (e.g. the facilitator) |
 | `--role` | `editor` (default), `commenter`, `viewer` |
 | `--pause` | Press Enter between people, to inspect early results |
-| `--limit N` | Process only the first N |
+| `--limit N` | Process only the first N (1 or more) |
 | `--dry-run` | Print every write, send nothing |
 
-Progress is written to `provision_log.csv`. Re-running skips emails already logged `ok`, so an interrupted run resumes without duplicating spaces or boards.
+Progress is written to `provision_log.csv`. Re-running skips emails already logged `ok`, so an interrupted run resumes where it stopped. People logged `error` are tried again from the start, so first delete any space or board already made for them. A repeated email in the CSV is processed once.
 
 ## Safety
 
