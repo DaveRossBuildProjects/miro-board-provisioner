@@ -7,3 +7,6 @@ attendees*.csv
 !sample_attendees.csv
 __pycache__/
 .venv/
+.pytest_cache/
+.ruff_cache/
+.coverage

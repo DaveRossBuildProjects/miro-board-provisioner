@@ -1,5 +1,7 @@
 # Miro Board Provisioner
 
+[![tests](https://github.com/DaveRossBuildProjects/miro-board-provisioner/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DaveRossBuildProjects/miro-board-provisioner/actions/workflows/tests.yml)
+
 Bulk-create one personal Miro board per attendee from a template, each in its own named space, shared with the right people. Built for the Toronto Tech Week AI Prototyping workshops (May 2026): 83 morning + 79 afternoon attendees, provisioned in minutes instead of hours.
 
 ## The problem
@@ -54,6 +56,16 @@ Progress is written to `provision_log.csv`. Re-running skips emails already logg
 
 - The token comes from `MIRO_TOKEN` only. Attendee CSVs hold personal data and are git-ignored; commit only the fake `sample_attendees.csv`.
 - The script creates spaces and boards and shares with external emails. Test with `--dry-run` and `--limit 2` first.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+ruff check .
+```
+
+The suite runs the full command line against a mocked Miro API, so it needs no token and creates nothing in Miro. It covers the order and content of the API calls, retries and rate limits, error logging, resuming an interrupted run, and dry-run. GitHub Actions runs it on Python 3.11 to 3.15 for every pull request and every push to `main`.
 
 ## Provenance and status
 
