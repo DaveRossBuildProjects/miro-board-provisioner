@@ -25,6 +25,7 @@ import re
 import sys
 import time
 import urllib.parse
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -43,6 +44,18 @@ def enc(board_id):
     return urllib.parse.quote(board_id, safe="")
 
 
+def retry_wait(retry_after, attempt):
+    """Seconds to wait before a retry. Retry-After may be seconds or an HTTP date."""
+    try:
+        seconds = float(retry_after)
+    except (TypeError, ValueError):
+        try:
+            seconds = parsedate_to_datetime(retry_after).timestamp() - time.time()
+        except (TypeError, ValueError):
+            seconds = 2 ** attempt
+    return max(0, min(seconds, 60))
+
+
 class Miro:
     def __init__(self, token, dry_run=False):
         self.dry_run = dry_run
@@ -55,9 +68,16 @@ class Miro:
             return {"id": "DRY_RUN_ID"}
         for attempt in range(5):
             r = self.s.request(method, url, timeout=60, **kw)
-            if r.status_code == 429 or r.status_code >= 500:
-                time.sleep(min(float(r.headers.get("Retry-After", 2 ** attempt)), 60))
+            # A 429 was rejected, so any request can be sent again. After a 5xx a POST may
+            # still have gone through, and repeating it could create a second space or board.
+            if r.status_code == 429 or (r.status_code >= 500 and method != "POST"):
+                time.sleep(retry_wait(r.headers.get("Retry-After"), attempt))
                 continue
+            if r.status_code >= 500:
+                raise RuntimeError(
+                    f"HTTP {r.status_code} {method} {url}: not retried because it may have gone through; "
+                    f"check Miro before re-running. {r.text[:400]}"
+                )
             if not r.ok:
                 raise RuntimeError(f"HTTP {r.status_code} {method} {url}: {r.text[:400]}")
             return r.json() if r.text.strip() else {}
@@ -69,32 +89,45 @@ def read_people(path, name_col, email_col):
         rows = list(csv.DictReader(f))
     if not rows:
         sys.exit("CSV is empty.")
-    headers = {h.lower().strip(): h for h in rows[0]}
+    # DictReader files cells beyond the header under None, and fills missing cells with None.
+    headers = {h.lower().strip(): h for h in rows[0] if h is not None}
     nk, ek = headers.get(name_col.lower()), headers.get(email_col.lower())
     if not nk or not ek:
-        sys.exit(f"CSV needs columns '{name_col}' and '{email_col}'. Found: {list(rows[0])}")
-    people = []
+        sys.exit(f"CSV needs columns '{name_col}' and '{email_col}'. Found: {list(headers.values())}")
+    people = {}
     for r in rows:
-        name, email = r[nk].strip(), r[ek].strip().lower()
-        if name and email:
-            people.append((name, email))
-    return people
+        name, email = (r[nk] or "").strip(), (r[ek] or "").strip().lower()
+        if email in people:
+            print(f"Skipping duplicate row: {name} <{email}>")
+        elif name and email:
+            people[email] = name
+        elif name or email:
+            print(f"Skipping row without a name or email: {name or email}")
+    return [(name, email) for email, name in people.items()]
 
 
 def load_done():
     if not os.path.exists(LOG_FILE):
         return set()
-    with open(LOG_FILE, newline="") as f:
+    # Older logs may use the system encoding; only email and status matter here.
+    with open(LOG_FILE, newline="", encoding="utf-8", errors="replace") as f:
         return {r["email"] for r in csv.DictReader(f) if r["status"] == "ok"}
 
 
 def log(row):
     new = not os.path.exists(LOG_FILE)
-    with open(LOG_FILE, "a", newline="") as f:
+    with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
         if new:
             w.writeheader()
         w.writerow({k: row.get(k, "") for k in LOG_FIELDS})
+
+
+def positive_int(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
 
 
 def main():
@@ -108,7 +141,7 @@ def main():
     ap.add_argument("--also-share", action="append", default=[], help="Extra editor email (repeatable)")
     ap.add_argument("--role", default="editor", choices=["viewer", "commenter", "editor"])
     ap.add_argument("--pause", action="store_true", help="Press Enter between people (inspect first results)")
-    ap.add_argument("--limit", type=int, help="Only process the first N people")
+    ap.add_argument("--limit", type=positive_int, help="Only process the first N people")
     ap.add_argument("--dry-run", action="store_true", help="Print writes instead of sending them")
     args = ap.parse_args()
 
@@ -166,6 +199,11 @@ def main():
             print(f"   shared with {len(emails)} editor(s)")
             row["status"] = "ok"
             ok += 1
+        except KeyboardInterrupt:  # record any space or board already made, then stop
+            row["status"], row["error"] = "error", "interrupted"
+            if not args.dry_run:
+                log(row)
+            raise
         except Exception as e:  # keep going; the log makes the run resumable
             row["status"], row["error"] = "error", str(e)
             failed += 1

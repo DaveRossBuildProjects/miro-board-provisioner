@@ -64,6 +64,18 @@ def test_read_people_exits_on_unusable_csv(tmp_path, text, message):
         pb.read_people(path, "name", "email")
 
 
+def test_read_people_handles_rows_with_missing_or_extra_cells(tmp_path, capsys):
+    path = write_csv(tmp_path / "people.csv", "name,email\nAda,ada@example.com,extra\nGrace\nLinus,linus@example.com\n")
+    assert pb.read_people(path, "name", "email") == [("Ada", "ada@example.com"), ("Linus", "linus@example.com")]
+    assert "Skipping row without a name or email: Grace" in capsys.readouterr().out
+
+
+def test_read_people_keeps_the_first_row_for_a_repeated_email(tmp_path, capsys):
+    path = write_csv(tmp_path / "people.csv", "name,email\nAda,ada@example.com\nAda E,ADA@example.com\n")
+    assert pb.read_people(path, "name", "email") == [("Ada", "ada@example.com")]
+    assert "Skipping duplicate row: Ada E <ada@example.com>" in capsys.readouterr().out
+
+
 def test_load_done_is_empty_before_the_first_run():
     assert pb.load_done() == set()
 
@@ -80,3 +92,22 @@ def test_log_round_trip_only_counts_successes_as_done(tmp_path):
     assert len(rows) == 2  # the header is written once, not once per row
     assert rows[1]["error"] == "boom"
     assert rows[1]["board_id"] == ""
+
+
+def test_log_is_utf8_whatever_the_system_encoding(tmp_path, monkeypatch):
+    real_open = open
+
+    def ascii_by_default(*args, encoding="ascii", **kwargs):
+        return real_open(*args, encoding=encoding, **kwargs)
+
+    monkeypatch.setattr("builtins.open", ascii_by_default)
+    pb.log({"email": "zoe@example.com", "name": "Zoë", "status": "ok"})
+
+    assert pb.load_done() == {"zoe@example.com"}
+    assert "Zoë" in (tmp_path / pb.LOG_FILE).read_text(encoding="utf-8")
+
+
+def test_load_done_reads_a_log_written_in_another_encoding(tmp_path):
+    text = ",".join(pb.LOG_FIELDS) + "\nzoe@example.com,Zoë,,,,ok,\n"
+    (tmp_path / pb.LOG_FILE).write_text(text, encoding="cp1252")
+    assert pb.load_done() == {"zoe@example.com"}
